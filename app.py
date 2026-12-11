@@ -16,6 +16,7 @@ from leslie_model import (STEP, M, LABELS, BROAD, load_wpp, leslie_params, lesli
                           dominant, net_reproduction, elasticities, shares, broad)
 
 COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728"]
+FERT_GROUPS = LABELS[1:11]        # групи з ненульовими базовими F_i (5–9 ... 50–54)
 STARTS = ["фактичний (базовий рік)", "склад 1990 року", "стабільний w", "рівномірний"]
 
 
@@ -34,16 +35,19 @@ def data(year):
 
 
 def build(year, fert_pct, mort_pct, boys, one_group, group, group_pct):
-    """Вхідні дані + налаштування користувача -> коефіцієнти F, s і початковий склад базового року."""
+    """Вхідні дані + налаштування користувача -> коефіцієнти F, s і початковий склад базового року.
+    Як і в leslie.py, регулятори змінюють коефіцієнти матриці F_i та s_i (без перерахунку інших елементів)."""
     f_, Lx, l0, pop = data(year)
-    f_ = f_ * fert_pct / 100
-    f_[group] *= group_pct / 100
     F, S = leslie_params(f_, Lx, l0, 100 / (100 + boys))
-    S = np.clip(1 - (1 - S) * mort_pct / 100, 0, 1)          # смертність = 1 - s
-    if one_group:                                             # контрприклад: та сама R0, але народжує лише 25–29
+    F = F * fert_pct / 100
+    F[group] *= group_pct / 100
+    S = np.clip(1 - (1 - S) * mort_pct / 100, 0, 1)          # імовірність вибуття за крок 1 - s_i
+    if one_group:                                             # контрприклад: та сама R0, але ненульовий лише F_6
         R0 = net_reproduction(F, S)
-        l = np.concatenate([[1.0], np.cumprod(S)])
-        F = np.zeros(M); F[5] = R0 / l[5]
+        l6 = np.prod(S[:5])                                   # імовірність дожити до групи 25–29
+        F = np.zeros(M)
+        if l6 > 0:
+            F[5] = R0 / l6
     return F, S, pop
 
 
@@ -70,6 +74,8 @@ class App(tk.Tk):
             b = ttk.Label(fr, font=("Helvetica", 20)); b.pack(anchor="w")
             self.kpi.append((a, b))
 
+        self.lbl_msg = ttk.Label(right, foreground="#b00020", font=("Helvetica", 13))
+        self.lbl_msg.pack(anchor="w")
         self.nb = ttk.Notebook(right)
         self.nb.pack(fill="both", expand=True, pady=(10, 0))
         self.make_tab_dynamics()
@@ -90,8 +96,8 @@ class App(tk.Tk):
     def make_controls(self, p):
         ttk.Label(p, text="Параметри моделі", font=("Helvetica", 15, "bold")).pack(anchor="w")
         self.v_year = self.scale(p, "Базовий рік (коефіцієнти і початковий склад)", 1960, 2023, 2019)
-        self.v_fert = self.scale(p, "Народжуваність, % від базового року", 0, 250, 100, 5)
-        self.v_mort = self.scale(p, "Смертність, % від базового року", 0, 200, 100, 5)
+        self.v_fert = self.scale(p, "Коефіцієнти народжуваності Fᵢ, % від базового року", 0, 250, 100, 5)
+        self.v_mort = self.scale(p, "Імовірність смерті за крок 1 − sᵢ, % від базового", 0, 200, 100, 5)
         self.v_hor = self.scale(p, "Горизонт моделювання, років", 25, 300, 100, 5)
 
         ttk.Label(p, text="Хлопчиків на 100 дівчат при народженні").pack(anchor="w", pady=(8, 0))
@@ -104,17 +110,17 @@ class App(tk.Tk):
         cb = ttk.Combobox(p, textvariable=self.v_start, values=STARTS, state="readonly", width=26)
         cb.pack(anchor="w"); cb.bind("<<ComboboxSelected>>", lambda e: self.schedule())
 
-        ttk.Label(p, text="Розподіл народжень за віком матері").pack(anchor="w", pady=(10, 0))
+        ttk.Label(p, text="Розподіл коефіцієнтів Fᵢ за віком").pack(anchor="w", pady=(10, 0))
         self.v_one = tk.BooleanVar(value=False)
         ttk.Radiobutton(p, text="реальний", variable=self.v_one, value=False, command=self.schedule).pack(anchor="w")
-        ttk.Radiobutton(p, text="усі народження у 25–29 років", variable=self.v_one, value=True,
+        ttk.Radiobutton(p, text="ненульовий лише F₆ (25–29 років)", variable=self.v_one, value=True,
                         command=self.schedule).pack(anchor="w")
 
-        ttk.Label(p, text="Змінити народжуваність окремої групи").pack(anchor="w", pady=(10, 0))
+        ttk.Label(p, text="Змінити Fᵢ окремої групи").pack(anchor="w", pady=(10, 0))
         self.v_group = tk.StringVar(value="25–29")
-        cb = ttk.Combobox(p, textvariable=self.v_group, values=LABELS[2:10], state="readonly", width=8)
+        cb = ttk.Combobox(p, textvariable=self.v_group, values=FERT_GROUPS, state="readonly", width=8)
         cb.pack(anchor="w"); cb.bind("<<ComboboxSelected>>", lambda e: self.schedule())
-        self.v_gpct = self.scale(p, "Народжуваність цієї групи, %", 0, 300, 100, 5)
+        self.v_gpct = self.scale(p, "Fᵢ цієї групи, % від базового", 0, 300, 100, 5)
 
         ttk.Button(p, text="Скинути параметри", command=self.reset).pack(anchor="w", pady=(14, 0))
         ttk.Label(p, text="Дані: UN World Population Prospects 2024\n(Україна, жінки). Крок моделі – 5 років.",
@@ -215,8 +221,17 @@ class App(tk.Tk):
         F, S, pop = build(year, self.v_fert.get(), self.v_mort.get(), boys, self.v_one.get(),
                           LABELS.index(self.v_group.get()), self.v_gpct.get())
         L = leslie_matrix(F, S)
-        lam, w, v, lam2 = dominant(L)
+        R0 = net_reproduction(F, S)
+        msgs = []
+        if R0 > 0:
+            lam, w, v, lam2 = dominant(L)
+        else:                                  # відтворення немає: lambda_1 = 0, w і v не визначені
+            lam, w, v, lam2 = 0.0, None, None, 0.0
+            msgs.append("Відтворення немає (R₀ = 0): λ₁ = 0, стабільний розподіл і еластичності не визначені.")
         start = self.v_start.get()
+        if start == STARTS[2] and w is None:
+            msgs.append("Старт зі стабільного складу недоступний – використано фактичний склад.")
+            start = STARTS[0]
         if start == STARTS[0]:
             n0 = pop
         elif start == STARTS[1]:
@@ -228,15 +243,18 @@ class App(tk.Tk):
         steps = self.v_hor.get() // STEP
         n = simulate(L, n0, steps)
         self.r = dict(year=year, boys=boys, F=F, S=S, L=L, lam=lam, w=w, v=v, lam2=lam2, pop=pop, n0=n0, n=n,
-                      N=n.sum(axis=1), years=year + STEP * np.arange(steps + 1), R0=net_reproduction(F, S))
+                      N=n.sum(axis=1), years=year + STEP * np.arange(steps + 1), R0=R0)
+        if self.r["N"][-1] <= 0:
+            msgs.append("Популяція зникла; вікові частки після цього моменту не визначені.")
+        self.lbl_msg.config(text="\n".join(msgs))
         self.draw_kpi(); self.draw_dynamics(); self.draw_growth(); self.draw_sensitivity()
         self.fill_params(); self.fill_real_check()
 
     def draw_kpi(self):
         r = self.r; N, years = r["N"], r["years"]
         lam_y = r["lam"] ** (1 / STEP)
-        if lam_y < 1e-9:
-            last = ("Без народжень", f"вимирає за {STEP * M} років")
+        if r["R0"] <= 0:
+            last = ("Без відтворення", f"зникає за ≤ {STEP * M} років")
         elif abs(lam_y - 1) < 1e-6:
             last = ("У довгостроковій перспективі", "стала")
         elif lam_y < 1:
@@ -260,7 +278,8 @@ class App(tk.Tk):
         ax.set(title="Чисельність, млн", xlabel="рік", ylabel="млн"); ax.grid(alpha=0.3)
         ax.legend(fontsize=8)
         ax = self.ax_x; ax.clear()
-        ax.stackplot(years, (nb / N[:, None] * 100).T, labels=list(BROAD), colors=COLORS, alpha=0.85)
+        alive = N > 0
+        ax.stackplot(years[alive], (nb[alive] / N[alive, None] * 100).T, labels=list(BROAD), colors=COLORS, alpha=0.85)
         ax.set(title="Віковий склад, %", xlabel="рік", ylim=(0, 100), xlim=(years[0], years[-1]))
         ax.legend(fontsize=8, loc="lower left")
         self.s_pyr.config(from_=years[0], to=years[-1])
@@ -270,58 +289,79 @@ class App(tk.Tk):
     def draw_pyramid(self):
         r = self.r
         k = (self.v_pyr.get() - r["years"][0]) // STEP
-        x = r["n"][k] / r["n"][k].sum() * 100
         y = np.arange(M)
         ax = self.ax_p; ax.clear()
-        ax.barh(y + 0.2, x, height=0.4, color="#1f77b4", label=f"{self.v_pyr.get()} р.")
-        ax.barh(y - 0.2, r["w"] * 100, height=0.4, color="#bbbbbb", label="стабільний w")
         ax.set_yticks(y, LABELS, fontsize=7)
-        ax.set(title="Вікова структура, % жінок", xlabel="%"); ax.legend(fontsize=8)
+        ax.set(title="Вікова структура, % жінок", xlabel="%")
+        if r["n"][k].sum() > 0:
+            ax.barh(y + 0.2, r["n"][k] / r["n"][k].sum() * 100, height=0.4, color="#1f77b4",
+                    label=f"{self.v_pyr.get()} р.")
+        else:
+            ax.text(0.5, 0.5, "Популяція зникла;\nвікові частки\nне визначені", transform=ax.transAxes,
+                    ha="center", va="center")
+        if r["w"] is not None:
+            ax.barh(y - 0.2, r["w"] * 100, height=0.4, color="#bbbbbb", label="стабільний w")
+        if ax.get_legend_handles_labels()[0]:
+            ax.legend(fontsize=8)
         self.c1.draw_idle()
 
     def draw_growth(self):
         r = self.r; years, N, n, w = r["years"], r["N"], r["n"], r["w"]
         lam, lam2 = r["lam"], r["lam2"]
-        ax = self.ax_r; ax.clear()
-        with np.errstate(divide="ignore", invalid="ignore"):
-            ax.plot(years[1:], (N[1:] / N[:-1]) ** (1 / STEP), "o-", ms=3, label="з моделювання")
+        self.ax_r.clear(); self.ax_d.clear()
+        if w is None:
+            for ax in (self.ax_r, self.ax_d):
+                ax.text(0.5, 0.5, "Відтворення немає (R₀ = 0):\nасимптотичний темп і збіжність\nне визначені",
+                        transform=ax.transAxes, ha="center", va="center")
+            self.c2.draw_idle()
+            self.lbl_growth.config(text="λ₁ = 0: без народжень популяція зникає, щойно всі жінки пройдуть останню групу.")
+            return
+        ok = N[:-1] > 0
+        ax = self.ax_r
+        ax.plot(years[1:][ok], (N[1:][ok] / N[:-1][ok]) ** (1 / STEP), "o-", ms=3, label="з моделювання")
         ax.axhline(lam ** (1 / STEP), color="r", ls="--", label="λ₁^(1/5)")
         ax.set(title="Середньорічний коефіцієнт зміни N(t+1)/N(t)", xlabel="рік"); ax.grid(alpha=0.3); ax.legend()
-        with np.errstate(divide="ignore", invalid="ignore"):
-            d = 0.5 * np.abs(shares(n) - w).sum(axis=1)
-        ax = self.ax_d; ax.clear()
-        ax.semilogy(years, np.maximum(d, 1e-12))
+        d = 0.5 * np.abs(shares(n) - w).sum(axis=1)
+        alive = N > 0
+        ax = self.ax_d
+        ax.semilogy(years[alive], np.maximum(d[alive], 1e-12))
         ax.axhline(0.01, color="gray", ls=":", label="1 %")
         ax.set(title="Відхилення складу від стабільного d(t)", xlabel="рік"); ax.grid(alpha=0.3); ax.legend()
         self.c2.draw_idle()
 
-        hit = np.where(d < 0.01)[0]
+        hit = np.where(alive & (d < 0.01))[0]
         fertile = [i + 1 for i in range(M) if r["F"][i] > 1e-12]
-        g = int(np.gcd.reduce(fertile)) if fertile else 0
-        lines = [f"|λ₂| / λ₁ = {f(lam2 / lam, 3)}" if lam > 0 else "λ₁ = 0"]
-        if lam > 0 and lam2 < lam * (1 - 1e-9):
+        g = int(np.gcd.reduce(fertile))
+        lines = [f"|λ₂| / λ₁ = {f(lam2 / lam, 3)}"]
+        if lam2 < lam * (1 - 1e-9):
             lines.append(f"Відхилення від стабільної структури зменшується вдвічі за "
                          f"{STEP * np.log(2) / np.log(lam / lam2):.0f} років")
-        lines.append(f"Відхилення < 1 % через {hit[0] * STEP} років" if len(hit)
+        lines.append(f"Відхилення < 1 % вперше через {hit[0] * STEP} років" if len(hit)
                      else f"Відхилення < 1 % не досягається за {self.v_hor.get()} років")
         if g > 1:
-            lines.append(f"Народжують лише групи з номерами {fertile}: НСД = {g} > 1, стабільного розподілу немає – "
-                         f"склад коливається з періодом {g * STEP} років.")
-        elif g == 1:
-            lines.append("НСД номерів груп, що народжують, дорівнює 1 – склад прямує до стабільного розподілу w.")
+            lines.append(f"Ненульові Fᵢ мають лише групи з номерами {fertile} (НСД = {g} > 1). Вектор w існує, але для "
+                         f"довільного початкового складу вікові частки можуть коливатися з періодом до {g * STEP} років "
+                         f"і не збігатися до w.")
+        else:
+            lines.append("НСД номерів груп з ненульовими Fᵢ дорівнює 1 – вікові частки прямують до стабільного розподілу w.")
         self.lbl_growth.config(text="\n".join(lines))
 
     def draw_sensitivity(self):
         r = self.r; F, S, L, n0 = r["F"], r["S"], r["L"], r["n0"]
         ax = self.ax_e; ax.clear()
         x = np.arange(M)
-        if r["lam"] > 0:
+        if r["w"] is not None:
             eF, eS = elasticities(L, r["lam"], r["w"], r["v"])
             ax.bar(x - 0.2, eF, 0.4, label="народжуваність Fᵢ")
             ax.bar(x[:-1] + 0.2, eS, 0.4, label="виживання sᵢ")
         ax.set_xticks(x, LABELS, fontsize=7)
-        ax.set(title="Еластичність λ₁: на скільки % зміниться λ₁ при зміні параметра групи на 1 %")
-        ax.grid(alpha=0.3, axis="y"); ax.legend(fontsize=8)
+        ax.set(title="Еластичність λ₁ (локальна оцінка): зміна λ₁ у % при зміні Fᵢ або sᵢ на 1 %")
+        ax.grid(alpha=0.3, axis="y")
+        if r["w"] is not None:
+            ax.legend(fontsize=8)
+        else:
+            ax.text(0.5, 0.5, "Відтворення немає (R₀ = 0): еластичності не визначені", transform=ax.transAxes,
+                    ha="center", va="center")
 
         k = self.v_fc.get() // STEP
         base = simulate(L, n0, k)[-1].sum()
@@ -335,8 +375,8 @@ class App(tk.Tk):
                     S2 = S.copy(); S2[i] = 1 - 0.9 * (1 - S2[i])
                     dS[i] = (simulate(leslie_matrix(F, S2), n0, k)[-1].sum() / base - 1) * 100
         ax = self.ax_s; ax.clear()
-        ax.bar(x - 0.2, dF, 0.4, label="народжуваність групи +10 %")
-        ax.bar(x + 0.2, dS, 0.4, label="смертність групи −10 %")
+        ax.bar(x - 0.2, dF, 0.4, label="Fᵢ групи +10 %")
+        ax.bar(x + 0.2, dS, 0.4, label="1 − sᵢ групи −10 %")
         ax.set_xticks(x, LABELS, fontsize=7)
         ax.set(title=f"Зміна прогнозу чисельності на {r['year'] + k * STEP} р. при зміні параметрів однієї групи",
                ylabel="%")
@@ -348,7 +388,9 @@ class App(tk.Tk):
         self.tree.delete(*self.tree.get_children())
         for i in range(M):
             self.tree.insert("", "end", values=[LABELS[i], f(r["F"][i], 4), f(r["S"][i], 4) if i < M - 1 else "–",
-                                                f(r["n0"][i], 0), f(r["w"][i] * 100), f(r["v"][i], 3)])
+                                                f(r["n0"][i], 0),
+                                                f(r["w"][i] * 100) if r["w"] is not None else "–",
+                                                f(r["v"][i], 3) if r["v"] is not None else "–"])
 
     def save_csv(self):
         path = filedialog.asksaveasfilename(defaultextension=".csv", initialfile=f"leslie_{self.r['year']}.csv",
@@ -367,12 +409,18 @@ class App(tk.Tk):
             F1, F2, s1 = (float(v.get().replace(",", ".")) for v in self.test_vars)
         except ValueError:
             self.lbl_test.config(text="Введіть числа."); return
+        if not all(np.isfinite([F1, F2, s1])) or F1 < 0 or F2 < 0 or not 0 <= s1 <= 1:
+            self.lbl_test.config(text="Некоректні параметри: потрібно F₁ ≥ 0, F₂ ≥ 0, 0 ≤ s₁ ≤ 1."); return
+        if F1 + s1 * F2 == 0:
+            self.lbl_test.config(text="R₀ = F₁ + s₁F₂ = 0: відтворення немає, λ₁ = 0, популяція зникає."); return
         L2 = leslie_matrix(np.array([F1, F2]), np.array([s1]))
         exact = (F1 + np.sqrt(F1 ** 2 + 4 * s1 * F2)) / 2
         nt = simulate(L2, np.array([100.0, 0.0]), 60)
+        # відношення через 2 кроки: правильне і тоді, коли при F₁ = 0 чисельність коливається з періодом 2
+        sim = np.sqrt(nt[-1].sum() / nt[-3].sum()) if nt[-3].sum() > 0 else float("nan")
         self.lbl_test.config(text=f"λ₁ аналітично (F₁ + √(F₁² + 4s₁F₂))/2 = {exact:.12f}\n"
                                   f"λ₁ numpy.linalg.eig                 = {dominant(L2)[0]:.12f}\n"
-                                  f"λ₁ моделювання, 60 кроків           = {nt[-1].sum() / nt[-2].sum():.12f}")
+                                  f"λ₁ моделювання, 60 кроків           = {sim:.12f}")
 
     def fill_real_check(self):
         r = self.r
@@ -381,7 +429,7 @@ class App(tk.Tk):
                    or self.v_gpct.get() != 100)
         if changed or r["year"] - 10 < 1950:
             self.lbl_real.config(text="Перевірка виконується лише для незмінених параметрів "
-                                      "(народжуваність і смертність 100 %, реальний розподіл народжень).")
+                                      "(усі регулятори на 100 %, реальний розподіл Fᵢ).")
             return
         f0, L0, l00, p0 = data(r["year"] - 10)
         F0, S0 = leslie_params(f0, L0, l00, 100 / (100 + r["boys"]))

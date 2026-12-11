@@ -95,7 +95,9 @@ def elasticities(L, lam, w, v):
 
 
 def shares(n):
-    return n / n.sum(axis=1, keepdims=True)
+    """Частки вікових груп; якщо популяція зникла (сума 0), частки не визначені -> NaN."""
+    total = n.sum(axis=1, keepdims=True)
+    return np.divide(n, total, out=np.full(n.shape, np.nan, dtype=float), where=total > 0)
 
 
 def broad(n):

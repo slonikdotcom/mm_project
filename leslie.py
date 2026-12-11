@@ -17,7 +17,6 @@
 Функції моделі -- у модулі leslie_model.py (спільний зі застосунком app.py).
 """
 
-import argparse
 import json
 import os
 from math import gcd
@@ -30,28 +29,18 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from leslie_model import (STEP, M, AGES, LABELS, BROAD, load_wpp, leslie_params, leslie_matrix,
-                          simulate, dominant, net_reproduction, shares, broad)
+                          simulate, dominant, net_reproduction, elasticities, shares, broad)
 
 OUT = "figs"
 os.makedirs(OUT, exist_ok=True)
 plt.rcParams.update({"figure.dpi": 120, "font.size": 10, "axes.grid": True, "grid.alpha": 0.3})
 
-# ---------------------------------------------------------------- параметри запуску
-# Змінювані параметри задаються з командного рядка, наприклад:
-#   python leslie.py --year 2015 --srb 1.05 --horizon 30
-ap = argparse.ArgumentParser(description="Модель Леслі для жіночого населення України (дані WPP 2024)")
-ap.add_argument("--year", type=int, default=2019, help="базовий рік: параметри і початковий склад (1960–2023)")
-ap.add_argument("--srb", type=float, default=1.06, help="співвідношення хлопчиків і дівчат при народженні")
-ap.add_argument("--horizon", type=int, default=20, help="горизонт моделювання, кроків по 5 років")
-ap.add_argument("--forecast", type=int, default=10, help="горизонт прогнозу для аналізу чутливості, кроків")
-ARGS = ap.parse_args()
-
-BASE_YEAR = ARGS.year
-SHARE_GIRLS = 1 / (1 + ARGS.srb)  # частка дівчат серед народжених
-T = ARGS.horizon                 # горизонт моделювання, кроків (за замовчуванням 100 років)
-T_FORECAST = ARGS.forecast       # горизонт прогнозу для п. 5 (за замовчуванням 50 років)
-
-
+# ---------------------------------------------------------------- параметри (як у звіті)
+# Скрипт відтворює результати звіту. Параметри для власних експериментів змінюються в застосунку app.py.
+BASE_YEAR = 2019                 # базовий рік: коефіцієнти і початковий склад
+SHARE_GIRLS = 1 / 2.06           # частка дівчат серед народжених (106 хлопчиків на 100 дівчат)
+T = 20                           # горизонт моделювання, кроків (100 років)
+T_FORECAST = 10                  # горизонт прогнозу для п. 5, кроків (50 років)
 
 f, Lx, l0, N0 = load_wpp(BASE_YEAR)
 F, S = leslie_params(f, Lx, l0, SHARE_GIRLS)
@@ -215,10 +204,7 @@ res["task4"] = {"lambda2_abs": float(lam2), "rho": float(rho),
                 "half_years_deviation": float(np.log(2) / np.log(rho) * STEP), "cases": conv}
 
 # ---------------------------------------------------------------- 5. чутливість прогнозу
-sens = np.outer(v, w) / (v @ w)                         # d lambda / d a_ij
-elas = sens * L / lam                                   # % зміни lambda на 1% зміни a_ij
-eF = elas[0, :]
-eS = np.array([elas[i + 1, i] for i in range(M - 1)])
+eF, eS = elasticities(L, lam, w, v)                     # % зміни lambda на 1 % зміни F_i, s_i
 
 N_base = simulate(L, N0, T_FORECAST)[-1].sum()
 
@@ -254,7 +240,10 @@ ax[1].set_xticks(x); ax[1].set_xticklabels(LABELS, rotation=90, fontsize=7)
 ax[1].set_title(f"Зміна прогнозу на {BASE_YEAR + STEP * T_FORECAST} р."); ax[1].set_ylabel("%"); ax[1].legend(fontsize=8)
 fig.tight_layout(); fig.savefig(f"{OUT}/5_sensitivity.png"); plt.close(fig)
 
-res["task5"] = {"N_base": float(N_base), "eF": eF.round(4).tolist(), "eS": eS.round(4).tolist(),
+# для висновків: F_i лише груп 20–34 років +10 % (у звіті не окремий сценарій, а уточнення рекомендації)
+d2034 = scenario(np.where((AGES >= 20) & (AGES < 35), F * 1.1, F), S)
+res["task5"] = {"F_20_34": {"dlam_pct": round(d2034[0] * 100, 2), "dN_pct": round(d2034[1] * 100, 2)},
+                "N_base": float(N_base), "eF": eF.round(4).tolist(), "eS": eS.round(4).tolist(),
                 "elas_sum": float(eF.sum() + eS.sum()), "elas_F_sum": float(eF.sum()),
                 "dN_F_pct": (dN_F * 100).round(2).tolist(), "dN_S_pct": (dN_S * 100).round(3).tolist(),
                 "whole": {k: {"dlam_pct": round(a * 100, 2), "dN_pct": round(b * 100, 2)} for k, (a, b) in whole.items()}}
